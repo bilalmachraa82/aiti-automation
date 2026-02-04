@@ -1,0 +1,52 @@
+# Environment
+.env
+.env.local
+.env.*.local
+*.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+*.so
+.venv/
+venv/
+ENV/
+
+# Node
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Docker
+*.log
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Data (local)
+data/
+*.db
+*.sqlite
+
+# Secrets
+*.pem
+*.key
+secrets/
+credentials/
+
+# Backups
+*.tar.gz
+*.backup
+backups/
+
+# Temp
+tmp/
+temp/
+*.tmp

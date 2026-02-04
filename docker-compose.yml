@@ -1,0 +1,112 @@
+# AITI Automation - Docker Compose
+# Automação de workflows com n8n + IA para PMEs
+# https://github.com/bilalmachraa82/aiti-automation
+
+version: '3.8'
+
+services:
+  # ============================================
+  # n8n - Motor de Automação de Workflows
+  # ============================================
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: aiti-n8n
+    restart: unless-stopped
+    ports:
+      - "${N8N_PORT:-5678}:5678"
+    environment:
+      # Autenticação
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=${N8N_USER:-admin}
+      - N8N_BASIC_AUTH_PASSWORD=${N8N_PASSWORD:-changeme}
+      
+      # Configuração de rede
+      - N8N_HOST=${N8N_HOST:-localhost}
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=${N8N_PROTOCOL:-http}
+      - WEBHOOK_URL=${WEBHOOK_URL:-http://localhost:5678/}
+      
+      # Timezone Portugal
+      - GENERIC_TIMEZONE=Europe/Lisbon
+      - TZ=Europe/Lisbon
+      
+      # API Keys para IA
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      
+      # Moloni ERP (opcional)
+      - MOLONI_CLIENT_ID=${MOLONI_CLIENT_ID:-}
+      - MOLONI_CLIENT_SECRET=${MOLONI_CLIENT_SECRET:-}
+      - MOLONI_ACCESS_TOKEN=${MOLONI_ACCESS_TOKEN:-}
+      - MOLONI_COMPANY_ID=${MOLONI_COMPANY_ID:-}
+      
+      # Email IMAP (opcional)
+      - IMAP_HOST=${IMAP_HOST:-}
+      - IMAP_USER=${IMAP_USER:-}
+      - IMAP_PASSWORD=${IMAP_PASSWORD:-}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/home/node/workflows:ro
+    networks:
+      - aiti-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:5678/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ============================================
+  # NocoDB - Base de Dados Visual (CRM/Airtable)
+  # ============================================
+  nocodb:
+    image: nocodb/nocodb:latest
+    container_name: aiti-nocodb
+    restart: unless-stopped
+    ports:
+      - "${NOCODB_PORT:-8080}:8080"
+    environment:
+      - NC_DB=sqlite3:///data/aiti.db
+      - NC_AUTH_JWT_SECRET=${NC_JWT_SECRET:-aiti-secret-change-me}
+      - NC_DISABLE_TELE=true
+      - NC_MIN_POLL_INTERVAL=30000
+    volumes:
+      - nocodb_data:/data
+    networks:
+      - aiti-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ============================================
+  # Redis - Cache e Filas (opcional, recomendado)
+  # ============================================
+  redis:
+    image: redis:alpine
+    container_name: aiti-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - aiti-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  n8n_data:
+    name: aiti_n8n_data
+  nocodb_data:
+    name: aiti_nocodb_data
+  redis_data:
+    name: aiti_redis_data
+
+networks:
+  aiti-network:
+    driver: bridge
+    name: aiti-network

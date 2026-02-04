@@ -1,0 +1,201 @@
+{
+  "name": "📧 Email → ERP (Processamento de Pedidos)",
+  "nodes": [
+    {
+      "parameters": {
+        "pollInterval": "5"
+      },
+      "id": "trigger-imap",
+      "name": "📥 Monitorizar Email",
+      "type": "n8n-nodes-base.imapTrigger",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "credentials": {
+        "imap": {
+          "id": "1",
+          "name": "IMAP Pedidos"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.subject.toLowerCase()}}",
+              "operation": "contains",
+              "value2": "pedido"
+            }
+          ]
+        }
+      },
+      "id": "filter-pedidos",
+      "name": "🔍 Filtrar Pedidos",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "model": "claude-3-5-haiku-20241022",
+        "messages": {
+          "values": [
+            {
+              "content": "=Extrais dados de pedidos comerciais em português de Portugal.\n\nRetorna APENAS JSON válido com esta estrutura:\n{\n  \"cliente\": {\n    \"nome\": \"Nome da empresa ou pessoa\",\n    \"email\": \"email se disponível\",\n    \"telefone\": \"telefone se disponível\"\n  },\n  \"produtos\": [\n    {\n      \"nome\": \"Nome do produto\",\n      \"quantidade\": 0,\n      \"unidade\": \"kg/cx/un\"\n    }\n  ],\n  \"data_entrega\": \"YYYY-MM-DD ou null\",\n  \"notas\": \"Observações importantes\",\n  \"confianca\": 0.0-1.0\n}\n\nSe dados em falta, marca como null.\nSe não parecer um pedido comercial, retorna: {\"erro\": \"não é pedido\"}\n\n---\nEMAIL:\nDe: {{$json.from}}\nAssunto: {{$json.subject}}\n\n{{$json.text || $json.html}}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.2,
+          "maxTokens": 1000
+        }
+      },
+      "id": "claude-extract",
+      "name": "🤖 Claude - Extrair Dados",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1,
+      "position": [680, 300],
+      "credentials": {
+        "anthropicApi": {
+          "id": "1",
+          "name": "Anthropic API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse da resposta do Claude\nconst response = $input.first().json;\n\ntry {\n  // Extrair JSON da resposta\n  let text = response.content || response.text || JSON.stringify(response);\n  \n  // Limpar markdown se existir\n  text = text.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n  \n  const pedido = JSON.parse(text);\n  \n  // Validar estrutura\n  if (pedido.erro) {\n    return [{ json: { skip: true, reason: pedido.erro } }];\n  }\n  \n  if (!pedido.cliente || !pedido.produtos || pedido.produtos.length === 0) {\n    return [{ json: { skip: true, reason: 'dados incompletos' } }];\n  }\n  \n  // Adicionar metadados\n  pedido.email_original = {\n    from: $('📥 Monitorizar Email').first().json.from,\n    subject: $('📥 Monitorizar Email').first().json.subject,\n    date: $('📥 Monitorizar Email').first().json.date\n  };\n  pedido.processado_em = new Date().toISOString();\n  pedido.status = 'pendente';\n  \n  return [{ json: pedido }];\n} catch (e) {\n  return [{ json: { skip: true, reason: 'parse error: ' + e.message } }];\n}"
+      },
+      "id": "code-parse",
+      "name": "📋 Processar Dados",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.skip}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "filter-valid",
+      "name": "✅ Pedido Válido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "tableId": "pedidos",
+        "fieldsUi": {
+          "fieldValues": [
+            { "fieldName": "cliente_nome", "fieldValue": "={{$json.cliente.nome}}" },
+            { "fieldName": "cliente_email", "fieldValue": "={{$json.cliente.email}}" },
+            { "fieldName": "produtos", "fieldValue": "={{JSON.stringify($json.produtos)}}" },
+            { "fieldName": "data_entrega", "fieldValue": "={{$json.data_entrega}}" },
+            { "fieldName": "notas", "fieldValue": "={{$json.notas}}" },
+            { "fieldName": "status", "fieldValue": "pendente" },
+            { "fieldName": "email_from", "fieldValue": "={{$json.email_original.from}}" },
+            { "fieldName": "email_subject", "fieldValue": "={{$json.email_original.subject}}" },
+            { "fieldName": "confianca", "fieldValue": "={{$json.confianca}}" }
+          ]
+        }
+      },
+      "id": "nocodb-save",
+      "name": "💾 Guardar NocoDB",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [1340, 200],
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "1",
+          "name": "NocoDB API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://api.moloni.pt/v1/customerOrders/insert/",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "access_token", "value": "={{$env.MOLONI_ACCESS_TOKEN}}" },
+            { "name": "company_id", "value": "={{$env.MOLONI_COMPANY_ID}}" },
+            { "name": "customer_id", "value": "={{$json.moloni_customer_id}}" },
+            { "name": "date", "value": "={{new Date().toISOString().split('T')[0]}}" },
+            { "name": "products", "value": "={{JSON.stringify($json.produtos_moloni)}}" }
+          ]
+        }
+      },
+      "id": "moloni-create",
+      "name": "📤 Criar no Moloni",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1560, 200],
+      "disabled": true,
+      "notesInFlow": true,
+      "notes": "Activar quando Moloni configurado"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{$json.cliente.email}}",
+        "subject": "✅ Pedido Recebido - {{$json.cliente.nome}}",
+        "text": "=Olá,\n\nO seu pedido foi recebido e está a ser processado.\n\nResumo:\n{{$json.produtos.map(p => `• ${p.quantidade} ${p.unidade} de ${p.nome}`).join('\\n')}}\n\n{{$json.data_entrega ? 'Data de entrega solicitada: ' + $json.data_entrega : ''}}\n\nObrigado pela preferência!\nEquipa Comercial"
+      },
+      "id": "email-confirm",
+      "name": "📧 Email Confirmação",
+      "type": "n8n-nodes-base.send",
+      "typeVersion": 1,
+      "position": [1780, 200],
+      "disabled": true,
+      "notesInFlow": true,
+      "notes": "Activar para envio automático"
+    }
+  ],
+  "connections": {
+    "📥 Monitorizar Email": {
+      "main": [[{ "node": "🔍 Filtrar Pedidos", "type": "main", "index": 0 }]]
+    },
+    "🔍 Filtrar Pedidos": {
+      "main": [[{ "node": "🤖 Claude - Extrair Dados", "type": "main", "index": 0 }], []]
+    },
+    "🤖 Claude - Extrair Dados": {
+      "main": [[{ "node": "📋 Processar Dados", "type": "main", "index": 0 }]]
+    },
+    "📋 Processar Dados": {
+      "main": [[{ "node": "✅ Pedido Válido?", "type": "main", "index": 0 }]]
+    },
+    "✅ Pedido Válido?": {
+      "main": [
+        [],
+        [{ "node": "💾 Guardar NocoDB", "type": "main", "index": 0 }]
+      ]
+    },
+    "💾 Guardar NocoDB": {
+      "main": [[{ "node": "📤 Criar no Moloni", "type": "main", "index": 0 }]]
+    },
+    "📤 Criar no Moloni": {
+      "main": [[{ "node": "📧 Email Confirmação", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "meta": {
+    "instanceId": "aiti-automation"
+  },
+  "tags": [
+    { "name": "pedidos" },
+    { "name": "email" },
+    { "name": "erp" }
+  ]
+}

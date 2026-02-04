@@ -1,0 +1,187 @@
+{
+  "name": "📊 Relatório Diário de Vendas",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 18 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "trigger-cron",
+      "name": "⏰ 18:00 (Seg-Sex)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.moloni.pt/v1/invoices/getAll/",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "access_token", "value": "={{$env.MOLONI_ACCESS_TOKEN}}" },
+            { "name": "company_id", "value": "={{$env.MOLONI_COMPANY_ID}}" },
+            { "name": "year", "value": "={{new Date().getFullYear()}}" },
+            { "name": "qty", "value": "100" }
+          ]
+        }
+      },
+      "id": "moloni-invoices",
+      "name": "📥 Obter Faturas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Processar faturas do dia\nconst hoje = new Date().toISOString().split('T')[0];\nconst faturas = $input.all().map(i => i.json);\n\n// Filtrar faturas de hoje\nconst faturas_hoje = faturas.filter(f => {\n  const data = f.date || '';\n  return data.startsWith(hoje);\n});\n\n// Calcular totais\nlet total_vendas = 0;\nlet total_iva = 0;\nlet clientes = new Set();\nlet top_produtos = {};\n\nfor (const f of faturas_hoje) {\n  total_vendas += parseFloat(f.net_value) || 0;\n  total_iva += parseFloat(f.taxes_value) || 0;\n  \n  if (f.entity_name) {\n    clientes.add(f.entity_name);\n  }\n  \n  // Contar produtos (se disponível)\n  if (f.products) {\n    for (const p of f.products) {\n      const nome = p.name || 'Outro';\n      if (!top_produtos[nome]) top_produtos[nome] = 0;\n      top_produtos[nome] += parseFloat(p.qty) || 1;\n    }\n  }\n}\n\n// Top 5 produtos\nconst top5 = Object.entries(top_produtos)\n  .sort((a, b) => b[1] - a[1])\n  .slice(0, 5);\n\n// Comparar com média (simplificado)\nconst media_diaria = total_vendas; // TODO: calcular média real\n\nreturn [{\n  json: {\n    data: hoje,\n    num_faturas: faturas_hoje.length,\n    total_vendas: total_vendas.toFixed(2),\n    total_iva: total_iva.toFixed(2),\n    total_bruto: (total_vendas + total_iva).toFixed(2),\n    num_clientes: clientes.size,\n    top_produtos: top5,\n    lista_clientes: Array.from(clientes)\n  }\n}];"
+      },
+      "id": "code-process",
+      "name": "📊 Processar Dados",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "model": "claude-3-5-haiku-20241022",
+        "messages": {
+          "values": [
+            {
+              "content": "=Gera um resumo executivo em português para este relatório de vendas diário.\nSê conciso mas informativo. Usa emojis apropriados.\nSugere 1-2 acções se relevante.\n\nDADOS:\nData: {{$json.data}}\nTotal Vendas: €{{$json.total_vendas}} (+ €{{$json.total_iva}} IVA)\nNúmero de Faturas: {{$json.num_faturas}}\nClientes Únicos: {{$json.num_clientes}}\n\nTop Produtos:\n{{$json.top_produtos.map(p => `- ${p[0]}: ${p[1]} un`).join('\\n')}}\n\nFormato: Texto curto para email/Telegram (~150 palavras max)"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.7,
+          "maxTokens": 500
+        }
+      },
+      "id": "claude-summary",
+      "name": "🤖 Claude - Resumo",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1,
+      "position": [900, 300],
+      "credentials": {
+        "anthropicApi": {
+          "id": "1",
+          "name": "Anthropic API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const dados = $('📊 Processar Dados').first().json;\nconst resumo_ia = $input.first().json.content || $input.first().json.text;\n\nlet relatorio = `📊 *RELATÓRIO DIÁRIO - ${dados.data}*\\n\\n`;\nrelatorio += `💰 *Vendas:* €${dados.total_vendas} (+ €${dados.total_iva} IVA)\\n`;\nrelatorio += `📄 *Faturas:* ${dados.num_faturas}\\n`;\nrelatorio += `👥 *Clientes:* ${dados.num_clientes}\\n\\n`;\n\nif (dados.top_produtos.length > 0) {\n  relatorio += `🏆 *Top Produtos:*\\n`;\n  dados.top_produtos.forEach((p, i) => {\n    relatorio += `  ${i+1}. ${p[0]}: ${p[1]}\\n`;\n  });\n  relatorio += '\\n';\n}\n\nrelatorio += `---\\n💡 *Análise IA:*\\n${resumo_ia}`;\n\nreturn [{\n  json: {\n    ...dados,\n    resumo_ia,\n    relatorio_completo: relatorio\n  }\n}];"
+      },
+      "id": "code-format",
+      "name": "📝 Formatar Relatório",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "tableId": "relatorios_diarios",
+        "fieldsUi": {
+          "fieldValues": [
+            { "fieldName": "data", "fieldValue": "={{$json.data}}" },
+            { "fieldName": "total_vendas", "fieldValue": "={{$json.total_vendas}}" },
+            { "fieldName": "total_iva", "fieldValue": "={{$json.total_iva}}" },
+            { "fieldName": "num_faturas", "fieldValue": "={{$json.num_faturas}}" },
+            { "fieldName": "num_clientes", "fieldValue": "={{$json.num_clientes}}" },
+            { "fieldName": "resumo_ia", "fieldValue": "={{$json.resumo_ia}}" },
+            { "fieldName": "relatorio", "fieldValue": "={{$json.relatorio_completo}}" }
+          ]
+        }
+      },
+      "id": "nocodb-save",
+      "name": "💾 Guardar NocoDB",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [1340, 300],
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "1",
+          "name": "NocoDB API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{$env.REPORT_EMAIL || 'gestor@empresa.pt'}}",
+        "subject": "📊 Relatório {{$json.data}}: €{{$json.total_vendas}} em vendas",
+        "html": "=<h2>📊 Relatório de Vendas - {{$json.data}}</h2>\n<table style=\"border-collapse: collapse; margin: 20px 0;\">\n<tr><td style=\"padding: 8px; border: 1px solid #ddd;\"><strong>💰 Vendas</strong></td><td style=\"padding: 8px; border: 1px solid #ddd;\">€{{$json.total_vendas}}</td></tr>\n<tr><td style=\"padding: 8px; border: 1px solid #ddd;\"><strong>📄 Faturas</strong></td><td style=\"padding: 8px; border: 1px solid #ddd;\">{{$json.num_faturas}}</td></tr>\n<tr><td style=\"padding: 8px; border: 1px solid #ddd;\"><strong>👥 Clientes</strong></td><td style=\"padding: 8px; border: 1px solid #ddd;\">{{$json.num_clientes}}</td></tr>\n</table>\n<h3>💡 Análise</h3>\n<p>{{$json.resumo_ia}}</p>\n<hr>\n<p style=\"color: #666; font-size: 12px;\">Gerado automaticamente por AITI Automation</p>"
+      },
+      "id": "email-report",
+      "name": "📧 Enviar por Email",
+      "type": "n8n-nodes-base.send",
+      "typeVersion": 1,
+      "position": [1560, 200],
+      "disabled": true,
+      "notesInFlow": true,
+      "notes": "Activar para relatórios por email"
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "chat_id", "value": "={{$env.TELEGRAM_CHAT_ID}}" },
+            { "name": "text", "value": "={{$json.relatorio_completo}}" },
+            { "name": "parse_mode", "value": "Markdown" }
+          ]
+        }
+      },
+      "id": "telegram-report",
+      "name": "📱 Enviar Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1560, 400],
+      "disabled": true,
+      "notesInFlow": true,
+      "notes": "Activar para relatórios Telegram"
+    }
+  ],
+  "connections": {
+    "⏰ 18:00 (Seg-Sex)": {
+      "main": [[{ "node": "📥 Obter Faturas", "type": "main", "index": 0 }]]
+    },
+    "📥 Obter Faturas": {
+      "main": [[{ "node": "📊 Processar Dados", "type": "main", "index": 0 }]]
+    },
+    "📊 Processar Dados": {
+      "main": [[{ "node": "🤖 Claude - Resumo", "type": "main", "index": 0 }]]
+    },
+    "🤖 Claude - Resumo": {
+      "main": [[{ "node": "📝 Formatar Relatório", "type": "main", "index": 0 }]]
+    },
+    "📝 Formatar Relatório": {
+      "main": [[
+        { "node": "💾 Guardar NocoDB", "type": "main", "index": 0 },
+        { "node": "📧 Enviar por Email", "type": "main", "index": 0 },
+        { "node": "📱 Enviar Telegram", "type": "main", "index": 0 }
+      ]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "meta": {
+    "instanceId": "aiti-automation"
+  },
+  "tags": [
+    { "name": "relatorios" },
+    { "name": "vendas" },
+    { "name": "ia" }
+  ]
+}

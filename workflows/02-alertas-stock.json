@@ -1,0 +1,179 @@
+{
+  "name": "📦 Alertas de Stock Crítico",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "id": "trigger-schedule",
+      "name": "⏰ A cada 6 horas",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.moloni.pt/v1/products/getAll/",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "access_token", "value": "={{$env.MOLONI_ACCESS_TOKEN}}" },
+            { "name": "company_id", "value": "={{$env.MOLONI_COMPANY_ID}}" },
+            { "name": "qty", "value": "200" }
+          ]
+        }
+      },
+      "id": "moloni-products",
+      "name": "📥 Obter Produtos Moloni",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Configuração de limites de stock\nconst STOCK_CRITICO = 10;  // Alerta vermelho\nconst STOCK_BAIXO = 25;    // Alerta amarelo\n\nconst produtos = $input.all();\nconst alertas = [];\n\nfor (const item of produtos) {\n  const p = item.json;\n  \n  // Só produtos com gestão de stock activa\n  if (!p.has_stock) continue;\n  \n  const stock = parseFloat(p.stock) || 0;\n  const nome = p.name || 'Sem nome';\n  const ref = p.reference || '-';\n  \n  if (stock <= 0) {\n    alertas.push({\n      nivel: 'RUPTURA',\n      emoji: '🔴',\n      nome,\n      referencia: ref,\n      stock: 0,\n      unidade: p.unit || 'un',\n      urgencia: 3\n    });\n  } else if (stock <= STOCK_CRITICO) {\n    alertas.push({\n      nivel: 'CRÍTICO',\n      emoji: '🟠',\n      nome,\n      referencia: ref,\n      stock,\n      unidade: p.unit || 'un',\n      urgencia: 2\n    });\n  } else if (stock <= STOCK_BAIXO) {\n    alertas.push({\n      nivel: 'BAIXO',\n      emoji: '🟡',\n      nome,\n      referencia: ref,\n      stock,\n      unidade: p.unit || 'un',\n      urgencia: 1\n    });\n  }\n}\n\n// Ordenar por urgência\nalertas.sort((a, b) => b.urgencia - a.urgencia);\n\nreturn alertas.map(a => ({ json: a }));"
+      },
+      "id": "code-filter",
+      "name": "🔍 Filtrar Stock Baixo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{$input.all().length}}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "filter-has-alerts",
+      "name": "❓ Há alertas?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Gerar relatório de alertas\nconst alertas = $input.all().map(i => i.json);\n\nconst rupturas = alertas.filter(a => a.nivel === 'RUPTURA');\nconst criticos = alertas.filter(a => a.nivel === 'CRÍTICO');\nconst baixos = alertas.filter(a => a.nivel === 'BAIXO');\n\nlet texto = `📦 *ALERTA DE STOCK*\\n`;\ntexto += `_${new Date().toLocaleDateString('pt-PT')} ${new Date().toLocaleTimeString('pt-PT')}_\\n\\n`;\n\nif (rupturas.length > 0) {\n  texto += `🔴 *RUPTURA (${rupturas.length}):*\\n`;\n  rupturas.forEach(a => {\n    texto += `  • ${a.nome} (${a.referencia})\\n`;\n  });\n  texto += '\\n';\n}\n\nif (criticos.length > 0) {\n  texto += `🟠 *CRÍTICO (${criticos.length}):*\\n`;\n  criticos.forEach(a => {\n    texto += `  • ${a.nome}: ${a.stock} ${a.unidade}\\n`;\n  });\n  texto += '\\n';\n}\n\nif (baixos.length > 0) {\n  texto += `🟡 *BAIXO (${baixos.length}):*\\n`;\n  baixos.slice(0, 10).forEach(a => {\n    texto += `  • ${a.nome}: ${a.stock} ${a.unidade}\\n`;\n  });\n  if (baixos.length > 10) {\n    texto += `  ... e mais ${baixos.length - 10}\\n`;\n  }\n}\n\ntexto += `\\n📊 Total: ${alertas.length} produtos a monitorizar`;\n\nreturn [{\n  json: {\n    texto,\n    total: alertas.length,\n    rupturas: rupturas.length,\n    criticos: criticos.length,\n    baixos: baixos.length,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "code-report",
+      "name": "📝 Gerar Relatório",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 200]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "tableId": "alertas_stock",
+        "fieldsUi": {
+          "fieldValues": [
+            { "fieldName": "data", "fieldValue": "={{$json.timestamp}}" },
+            { "fieldName": "total", "fieldValue": "={{$json.total}}" },
+            { "fieldName": "rupturas", "fieldValue": "={{$json.rupturas}}" },
+            { "fieldName": "criticos", "fieldValue": "={{$json.criticos}}" },
+            { "fieldName": "baixos", "fieldValue": "={{$json.baixos}}" },
+            { "fieldName": "relatorio", "fieldValue": "={{$json.texto}}" }
+          ]
+        }
+      },
+      "id": "nocodb-log",
+      "name": "💾 Log NocoDB",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [1340, 200],
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "1",
+          "name": "NocoDB API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{$env.ALERT_EMAIL || 'gestor@empresa.pt'}}",
+        "subject": "⚠️ Alerta Stock: {{$json.rupturas}} rupturas, {{$json.criticos}} críticos",
+        "text": "={{$json.texto.replace(/\\*/g, '')}}"
+      },
+      "id": "email-alert",
+      "name": "📧 Enviar Email",
+      "type": "n8n-nodes-base.send",
+      "typeVersion": 1,
+      "position": [1560, 200],
+      "disabled": true,
+      "notesInFlow": true,
+      "notes": "Activar para alertas por email"
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "chat_id", "value": "={{$env.TELEGRAM_CHAT_ID}}" },
+            { "name": "text", "value": "={{$json.texto}}" },
+            { "name": "parse_mode", "value": "Markdown" }
+          ]
+        }
+      },
+      "id": "telegram-alert",
+      "name": "📱 Telegram Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1560, 400],
+      "disabled": true,
+      "notesInFlow": true,
+      "notes": "Activar para alertas Telegram"
+    }
+  ],
+  "connections": {
+    "⏰ A cada 6 horas": {
+      "main": [[{ "node": "📥 Obter Produtos Moloni", "type": "main", "index": 0 }]]
+    },
+    "📥 Obter Produtos Moloni": {
+      "main": [[{ "node": "🔍 Filtrar Stock Baixo", "type": "main", "index": 0 }]]
+    },
+    "🔍 Filtrar Stock Baixo": {
+      "main": [[{ "node": "❓ Há alertas?", "type": "main", "index": 0 }]]
+    },
+    "❓ Há alertas?": {
+      "main": [
+        [{ "node": "📝 Gerar Relatório", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "📝 Gerar Relatório": {
+      "main": [[
+        { "node": "💾 Log NocoDB", "type": "main", "index": 0 },
+        { "node": "📧 Enviar Email", "type": "main", "index": 0 },
+        { "node": "📱 Telegram Alert", "type": "main", "index": 0 }
+      ]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "meta": {
+    "instanceId": "aiti-automation"
+  },
+  "tags": [
+    { "name": "stock" },
+    { "name": "alertas" },
+    { "name": "moloni" }
+  ]
+}
